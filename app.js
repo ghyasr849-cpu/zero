@@ -46,8 +46,13 @@
     const ddgUrl = "https://api.duckduckgo.com/?format=json&no_html=1&skip_disambig=1&no_redirect=1&q=" + encodeURIComponent(query);
     const wikiUrl = "https://" + wikiHost + "/w/api.php?action=query&format=json&origin=*&prop=extracts|pageimages&exintro=1&explaintext=1&exchars=260&pithumbsize=160&generator=search&gsrlimit=8&gsrsearch=" + encodeURIComponent(query);
 
-    let ddg = null, wiki = null, failed = [];
+    let ddg = null, wiki = null, tavily = null, failed = [];
     await Promise.all([
+      fetch("https://api.tavily.com/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Tavily-Access-Mode": "keyless" },
+        body: JSON.stringify({ query: query, max_results: 8, include_favicon: true })
+      }).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => tavily = j).catch(() => failed.push("Tavily")),
       fetch(ddgUrl).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => ddg = j).catch(() => failed.push("DuckDuckGo")),
       fetch(wikiUrl).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => wiki = j).catch(() => failed.push(ar ? "ويكيبيديا" : "Wikipedia"))
     ]);
@@ -66,9 +71,15 @@
         if(t.Topics) t.Topics.forEach(x => { if(x.FirstURL && x.Text) flat.push(x); });
         else if(t.FirstURL && t.Text) flat.push(t);
       });
-      flat.slice(0,7).forEach(r => {
+      flat.slice(0,5).forEach(r => {
         const parts = r.Text.split(" - ");
         items.push({ title: parts[0], snippet: parts.slice(1).join(" - ") || r.Text, url: r.FirstURL, kind: "web" });
+      });
+    }
+
+    if(tavily && Array.isArray(tavily.results)){
+      tavily.results.slice(0,8).forEach(r => {
+        if(r.url && r.title) items.unshift({ title: r.title, snippet: (r.content || "").slice(0, 280), url: r.url, kind: "web", fav: r.favicon });
       });
     }
 
@@ -104,7 +115,7 @@
       n++;
       html += `<a class="card" href="${esc(it.url)}" target="_blank" rel="noopener" style="animation-delay:${Math.min(i*45,360)}ms">
         <div class="row">
-          <span class="fav">${it.kind === "wiki" ? ICON_BOOK : favicon(it.url)}</span>
+          <span class="fav">${it.kind === "wiki" ? ICON_BOOK : (it.fav ? `<img src="${esc(it.fav)}" alt="" loading="lazy" onerror="this.outerHTML=window.__globe">` : favicon(it.url))}</span>
           <span>
             <h3>${esc(it.title)}</h3>
             ${it.snippet ? `<p>${esc(it.snippet)}</p>` : ""}
@@ -128,7 +139,7 @@
       <a class="ext" target="_blank" rel="noopener" href="https://${wikiHost}/w/index.php?search=${eq}">${ICON_BOOK} ويكيبيديا</a>
     </div>`;
 
-    if(failed.length === 2){
+    if(failed.length === 3){
       html = `<div class="error-box">تعذّر الوصول إلى مصادر البحث الآن. تحقق من الاتصال بالإنترنت وحاول مجددًا.</div>` + html;
     }
 
